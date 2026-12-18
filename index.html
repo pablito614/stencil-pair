@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stencil Pair · Two-pass stencil maker</title>
+<body>
+<script id="splitter">
+"use strict";
+
+// Count pieces of uncut paper that would drop out. The first piece includes the solid rim.
+function islands(holes, size) {
+  const stride = size + 2;
+  const marked = new Uint8Array(stride * stride);
+  for (const cell of holes) {
+    const row = Math.floor(cell / size);
+    marked[(row + 1) * stride + cell % size + 1] = 1;
+  }
+  const queue = [];
+  function visit(cell) {
+    if (marked[cell] === 0) {
+      marked[cell] = 1;
+      queue.push(cell);
+    }
+  }
+  let loose = -1;
+  for (let start = 0; start < marked.length; start++) {
+    if (marked[start]) continue;
+    loose++;
+    queue.length = 0;
+    visit(start);
+    for (const here of queue) {
+      if (here % stride) visit(here - 1);
+      if (here % stride !== stride - 1) visit(here + 1);
+      visit(here - stride);
+      visit(here + stride);
+    }
+  }
+  return loose;
+}
+
+// A correction sheet cut on alternating rows always has paper paths out to its rim.
+// Moving a cut back to the main sheet can only make the correction sheet stronger.
+function split(design, size) {
+  if (!islands(design, size)) return [new Set(design), new Set()];
+  const cells = Array.from(design).sort((a, b) => a - b);
+  let best;
+  for (const axis of [size, 1]) {
+    for (const parity of [0, 1]) {
+      const main = new Set(), patch = new Set();
+      for (const cell of cells) {
+        const stripe = axis === size ? Math.floor(cell / size) : cell % size;
+        if (stripe % 2 === parity) patch.add(cell);
+        else main.add(cell);
+      }
+      for (const cell of patch) {
+        main.add(cell);
+        if (islands(main, size)) main.delete(cell);
+        else patch.delete(cell);
+      }
+      if (!best || patch.size < best[1].size) best = [main, patch];
+    }
+  }
+  return best;
+}
+</script>
+</body>
+</html>
