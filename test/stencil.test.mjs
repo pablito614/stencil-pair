@@ -156,3 +156,42 @@ test("A bridge near the edge where density alone needs two touch-up squares", ()
   const example = design(".#../#.##/.#.#/.##.");
   assert.equal(verify(...example).b.size, 1);
 });
+test("Measure the gap from the exact minimum on every 4 by 4 drawing", t => {
+  // Single-sheet feasibility for every possible subset, checked via the disjoint-set oracle.
+  const area = new Uint8Array(65536), connected = new Uint8Array(65536);
+  const cellsFor = mask => new Set(Array.from({length:16}, (_,i) => i).filter(i => mask & (1 << i)));
+  for (let mask = 0; mask < 65536; mask++) {
+    const cells = cellsFor(mask);
+    area[mask] = cells.size;
+    connected[mask] = Number(pieces(cells, 4) === 0);
+  }
+  let twoPass = 0, exact = 0, worst = 0;
+  for (let mask = 0; mask < 65536; mask++) {
+    if (connected[mask]) continue;
+    twoPass++;
+    let minimum = 16;
+    // Enumerate every possible correction submask, with the remaining cuts in A.
+    // A one-pixel candidate is already optimal because the unsplit sheet failed.
+    for (let b = mask; b && minimum > 1; b = (b - 1) & mask) {
+      if (area[b] < minimum && connected[b] && connected[mask ^ b]) minimum = area[b];
+    }
+    const proposed = split(cellsFor(mask), 4)[1].size;
+    assert(proposed >= minimum);
+    if (proposed === minimum) exact++;
+    worst = Math.max(worst, proposed - minimum);
+  }
+  t.diagnostic(JSON.stringify({twoPass, exact, worst}));
+  assert.equal(twoPass, 8976);
+  assert.equal(exact, twoPass);
+  assert.equal(worst, 0);
+});
+test("The greedy method can miss a one-cell solution on a larger grid", () => {
+  const [target, n] = design(".###./#...#/.###./#.#../.#...");
+  assert(pieces(target, n) > 0);
+  const possible = new Set(target);
+  possible.delete(11);
+  assert.equal(pieces(possible, n), 0);
+  assert.equal(pieces(new Set([11]), n), 0);
+  // Track the cost on this instance. An improvement is welcome.
+  assert(verify(target, n).b.size <= 2);
+});

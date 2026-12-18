@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Stencil Pair · Browser checks</title>
+<style>
+body {font:16px/1.45 system-ui; color:#173d3a; background:#f7f6f1; margin:24px}
+iframe {width:100%;height:850px;border:1px solid #d7ddd7}
+pre {white-space:pre-wrap;font-size:14px}
+</style>
+<h1>Stencil Pair · Browser checks</h1>
+<pre id="log">Running against the same local application…\n</pre>
+<iframe title="Application under test"></iframe>
+<script>
+const panel = document.querySelector("iframe");
+const log = document.getElementById("log");
+let count = 0;
+function check(ok, title) {
+  if (!ok) throw Error(title);
+  count++;
+  log.textContent += "✓ " + title + "\n";
+}
+
+panel.onload = async () => {
+  try {
+    const view = panel.contentWindow;
+    const page = panel.contentDocument;
+    const get = id => page.getElementById(id);
+    const editor = page.querySelector("canvas");
+    const file = page.querySelector("input");
+    const counts = () => [...page.querySelectorAll("article small")].map(t => parseInt(t.textContent)).join("/");
+    const status = () => get("note").textContent;
+    const messages = [];
+    view.alert = msg => messages.push(msg);
+    let printCount = 0;
+    view.print = () => printCount++;
+    const key = key => editor.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles:true, cancelable:true}));
+
+    // Supply known image bytes through the browser's File and DataTransfer APIs.
+    // The test only replaces the file chooser, alerts and the system print dialog.
+    async function choose(blob, name) {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([blob], name, {type:blob.type}));
+      file.files = transfer.files;
+      await file.onchange();
+    }
+    function image(width, height, type, draw) {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      draw(canvas.getContext("2d"));
+      return new Promise(resolve => canvas.toBlob(resolve, type, 1));
+    }
+    function exportData(index) {
+      const a = page.querySelectorAll("a[download]")[index];
+      const svg = decodeURIComponent(a.href.slice(a.href.indexOf(",") + 1));
+      const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+      if (doc.querySelector("parsererror")) throw Error("Invalid SVG document");
+      const root = doc.documentElement;
+      return {root, svg, name:a.download, paths:[...doc.querySelectorAll("path")].map(p => p.getAttribute("d"))};
+    }
+    async function rasterize(data) {
+      const img = new Image();
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.svg);
+      await img.decode();
+      const c = document.createElement("canvas");
+      c.width = c.height = 280;
+      const g = c.getContext("2d");
+      g.drawImage(img, 0, 0, 280, 280);
+      const seen = new Set();
+      for (let y=0; y<24; y++) for (let x=0; x<24; x++) {
+        const [r,gc,b,alpha] = g.getImageData(25 + x*10,25 + y*10,1,1).data;
+        if (alpha === 255 && r + gc + b === 0) seen.add(y*24+x);
+        else if (alpha !== 0) throw Error("Standalone plate did not render black on transparent");
+      }
+      return seen;
+    }
+
+    check(counts() === "216/20" && status().includes("15 loose"), "Two-sheet sample and loose pieces");
+    check(!page.querySelector("script[src], link[href], img[src]"), "No external scripts, styles or image dependencies");
+    get("clear").click();
+    get("print").click();
+    check(!counts() && get("print").disabled && !printCount, "Empty art removes stale cuts and disables printing");
+    get("undo").click();
+    check(counts() === "216/20", "Undo restores the complete drawing");
+    get("clear").click();
+    editor.focus();
+    key(" ");
+    check(counts() === "1" && status().includes("One sheet"), "Space toggles one pixel, no redundant B sheet");
+    key("ArrowRight");
+    key(" ");
+    check(counts() === "2", "Arrow moves before the next toggle");
+    key(" ");
+    check(counts() === "1", "Toggle erases the selected pixel");
+    get("print").click();
+    check(printCount === 1, "Print button invokes the browser print action once");
+
+    const expected = new Set();
+    const tile = await image(24, 24, "image/png", g => {
+      for (let x=8; x<=15; x++) for (let y=8; y<=15; y++) {
+        if (x === 8 || x === 15 || y === 8 || y === 15) {
+          expected.add(24*y+x);
+          g.fillRect(x, y, 1, 1);
+        }
+      }
+    });
+    await choose(tile, "ring.png");
+    check(counts() === "27/1" && status().includes("1 loose"), "PNG alpha is composited on white");
+    editor.focus();
+    const download = page.querySelector("a[download]");
+    download.focus();
+    check(download.isConnected && page.activeElement === download, "Moving focus from the canvas keeps the download usable");
+    const a = exportData(0), b = exportData(1);
+    check(a.name === "sheet-A.svg" && b.name === "sheet-B.svg", "Distinct filenames for the plates");
+    check([a,b].every(s => s.root.getAttribute("width") === "140mm" &&
+        s.root.getAttribute("height") === "140mm" && s.root.getAttribute("viewBox") === "-2 -2 28 28"),
+        "Physical scale is 5 mm per square with two squares of border");
+    check(a.paths.length === 2 && b.paths.length === 2 && a.paths[1] === b.paths[1] &&
+        a.paths[1].split("M").length === 5, "Identical four registration crosses");
+    const first = await rasterize(a), last = await rasterize(b);
+    check(first.size === 27 && last.size === 1 && [...last].every(k => !first.has(k)),
+        "Reopening the SVG data gives disjoint black cutouts");
+    check([...expected].every(k => first.has(k) || last.has(k)), "All 28 imported squares are reconstructed");
+    // Activate only the app's own print CSS. No printer or system dialog is used.
+    const printMedia = [...page.styleSheets[0].cssRules].find(r => r.conditionText === "print");
+    const styles = el => view.getComputedStyle(el);
+    try {
+      printMedia.media.mediaText = "all";
+      const sheets = [...page.querySelectorAll("article")];
+      const scale = el => el.getBoundingClientRect().width * 25.4 / 96;
+      check(styles(page.querySelector("header")).display === "none" && styles(editor.parentElement).display === "none",
+          "Print stylesheet hides the editor");
+      check(styles(sheets[1]).breakBefore === "page" && sheets.every(el => styles(el).breakInside === "avoid"),
+          "Print stylesheet separates A and B without splitting a sheet");
+      check(sheets.every(el => Math.abs(scale(el.querySelector("svg")) - 140) < 0.2),
+          "Both SVGs measure 140 mm wide in the print layout");
+      check(sheets.every(el => styles(el.querySelector("svg")).color === "rgb(0, 0, 0)"),
+          "Touch-up and base print in the same black");
+    } finally {
+      printMedia.media.mediaText = "print";
+    }
+    get("undo").click();
+    check(counts() === "1", "Image import takes exactly one undo slot");
+    await choose(tile, "ring.png");
+    check(counts() === "27/1" && file.value === "", "The same image can be chosen twice");
+
+    const rectangle = await image(24,12,"image/jpeg", g => g.fillRect(0,0,24,12));
+    await choose(rectangle,"test.jpg");
+    const solid = await rasterize(exportData(0));
+    check(counts() === "288" && solid.size === 288 && [...solid].every(p => p >= 144 && p < 432),
+        "A wide JPEG is centered and keeps its proportions");
+    const white = await image(24,24,"image/png", () => {});
+    await choose(white,"empty.png");
+    check(counts() === "288" && messages.pop()?.startsWith("No dark"), "Transparent images leave the drawing intact");
+    await choose(new Blob(["broken"], {type:"image/png"}), "broken.png");
+    check(counts() === "288" && messages.pop()?.includes("readable"), "Malformed PNG fails without replacing the canvas");
+    await choose(new Blob(["not an image"], {type:"text/plain"}), "other.txt");
+    check(counts() === "288" && messages.pop()?.includes("readable"), "Unsupported file types are rejected");
+    await choose(new Blob([new Uint8Array(8000001)], {type:"image/png"}), "large.png");
+    check(counts() === "288" && messages.pop()?.includes("8 MB"), "File size limit enforced before decoding");
+    get("demo").click();
+    check(counts() === "216/20", "Sample can be restored without reloading");
+    log.textContent += "\nPASS · " + count + " checks";
+    document.title = "PASS · " + count + " checks";
+  } catch (err) {
+    document.title = "FAIL · browser checks";
+    log.textContent += "\nFAIL · " + err.message + "\n" + err.stack;
+  }
+};
+panel.src = "../";
+</script>
+</html>

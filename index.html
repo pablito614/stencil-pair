@@ -70,8 +70,7 @@ footer {border-top:1px solid #cad1ca;padding-top:14px}
 <main>
 <section>
   <div class="row"><h2>Drawing</h2><button id="undo">Undo</button><button id="clear">Clear</button></div>
-  <canvas width="576" height="576" tabindex="0" aria-label="Pixel drawing. Use arrows to move and space to toggle.">
-  </canvas>
+  <canvas width="576" height="576" tabindex="0" aria-label="Drawing. Arrows move, space toggles a pixel."></canvas>
   <div class="row" id="tools">
     <button id="demo">Moth</button><button id="open">Import image</button>
     <input type="file" accept="image/png,image/jpeg" hidden>
@@ -104,10 +103,9 @@ function islands(holes, size) {
   }
   const queue = [];
   function visit(cell) {
-    if (marked[cell] === 0) {
-      marked[cell] = 1;
-      queue.push(cell);
-    }
+    if (marked[cell] !== 0) return;
+    marked[cell] = 1;
+    queue.push(cell);
   }
   let loose = -1;
   for (let start = 0; start < marked.length; start++) {
@@ -137,7 +135,7 @@ function split(design, size) {
     return near.filter(i => design.has(i)).length;
   }
   const scan = Array.from(design).sort((a, b) => a - b);
-  const dense = scan.slice().sort((a, b) => neighbors(b) - neighbors(a));
+  const dense = scan.slice().sort((a, b) => neighbors(b) - neighbors(a) || b - a);
   let best;
   for (const order of [dense, scan]) {
     for (const stripe of [p => Math.floor(p / size), p => p % size]) {
@@ -164,7 +162,7 @@ const get = id => document.getElementById(id);
 const paper = document.querySelector("canvas");
 const pen = paper.getContext("2d");
 const cell = paper.width / size;
-let drawing = new Set(), cursor = 0;
+let drawing = moth(), cursor = 0, base, patch;
 const past = [];
 
 function plate(cuts, letter, name) {
@@ -175,14 +173,12 @@ function plate(cuts, letter, name) {
   </svg>`;
   const url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   return `<article><div class="row"><b>${letter}</b><span>${name}</span></div>${svg}
-    <p class="row"><small>${cuts.size} px</small><a download="sheet-${letter}.svg" href="${url}">Save SVG</a></p>
+    <p class="row"><small>${cuts.size} px</small>
+    <a aria-label="Save sheet ${letter} as SVG" download="sheet-${letter}.svg" href="${url}">Save SVG</a></p>
   </article>`;
 }
 
-function redraw() {
-  const [base, patch] = split(drawing, size);
-  const loose = islands(drawing, size);
-  pen.clearRect(0, 0, paper.width, paper.height);
+function paint() {
   for (let p = 0; p < size * size; p++) {
     const x = p % size * cell, y = Math.floor(p / size) * cell;
     pen.fillStyle = patch.has(p) ? "#e84b20" : base.has(p) ? "#173d3a" : "#fff";
@@ -194,6 +190,12 @@ function redraw() {
       pen.strokeRect(x + 2, y + 2, cell - 4, cell - 4);
     }
   }
+}
+
+function redraw() {
+  [base, patch] = split(drawing, size);
+  const loose = islands(drawing, size);
+  paint();
   get("undo").disabled = !past.length;
   get("clear").disabled = get("print").disabled = !drawing.size;
   get("plates").innerHTML = drawing.size ? plate(base, "A", "Base") : "";
@@ -205,11 +207,11 @@ function redraw() {
        to restore all ${drawing.size} pixels without gaps or overlaps.`;
 }
 
-function edit(next) {
+function edit(next, refresh = true) {
   past.push(drawing);
   if (past.length > 60) past.shift();
   drawing = next;
-  redraw();
+  if (refresh) redraw();
 }
 function moth() {
   const half = [
@@ -270,13 +272,14 @@ paper.onpointerdown = event => {
   paper.setPointerCapture(event.pointerId);
   last = position(event);
   ink = !drawing.has(last[1] * size + last[0]);
-  edit(new Set(drawing));
+  edit(new Set(drawing), false);
   paper.onpointermove(event);
 };
 paper.onpointermove = event => {
-  if (!paper.hasPointerCapture(event.pointerId)) return;
+  if (!event.isPrimary || !paper.hasPointerCapture(event.pointerId)) return;
   const [x, y] = position(event);
   const dx = x - last[0], dy = y - last[1];
+  if (!dx && !dy && drawing.has(y * size + x) === ink) return;
   const steps = Math.max(1, Math.abs(dx), Math.abs(dy));
   for (let i = 1; i <= steps; i++) {
     cursor = Math.round(last[1] + dy * i / steps) * size + Math.round(last[0] + dx * i / steps);
@@ -286,7 +289,7 @@ paper.onpointermove = event => {
   last = [x, y];
   redraw();
 };
-paper.onfocus = paper.onblur = redraw;
+paper.onfocus = paper.onblur = paint;
 paper.onkeydown = event => {
   const moves = {ArrowLeft:-1, ArrowRight:1, ArrowUp:-size, ArrowDown:size};
   if (event.key === " ") {
@@ -295,11 +298,10 @@ paper.onkeydown = event => {
     edit(next);
   } else if (Object.hasOwn(moves, event.key)) {
     cursor = (cursor + moves[event.key] + size * size) % (size * size);
-    redraw();
+    paint();
   } else return;
   event.preventDefault();
 };
-drawing = moth();
 redraw();
 </script>
 </body>
