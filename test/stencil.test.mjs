@@ -103,12 +103,56 @@ test("Input order is irrelevant, and edits to the returned masks cannot change t
   assert.equal(ring.size, 8);
 });
 
-test("Every square bitmap up to 3 by 3, including empty and full", () => {
-  for (let n = 1; n <= 3; n++) {
+test("Every square bitmap up to 4 by 4, including empty and full", () => {
+  for (let n = 1; n <= 4; n++) {
     for (let code = 0; code < 2 ** (n * n); code++) {
       const ink = new Set();
       for (let i = 0; i < n * n; i++) if (code & (1 << i)) ink.add(i);
       verify(ink, n);
     }
   }
+});
+
+test("Full-size drawings with hostile structure and border cases", () => {
+  for (const shape of [
+    () => false, () => true,
+    (x, y) => (x + y) % 2 === 0,
+    (x, y) => x !== 12 || y !== 12,
+    (x, y) => x === 0 || y === 23 || x === 23 || y === 0,
+    (x, y) => x % 5 < 2 || y % 7 < 2,
+    (x, y) => Math.min(x, 23 - x, y, 23 - y) % 2 === 0,
+    (x, y) => x !== 1 && y !== 5 && (x + y) % 3 !== 0
+  ]) {
+    const ink = new Set();
+    for (let i = 0; i < 576; i++) if (shape(i % 24, Math.floor(i / 24))) ink.add(i);
+    verify(ink, 24);
+  }
+});
+
+test("Fresh deterministic scenes, including thick strokes and sparse noise", () => {
+  let seed = 0x7ACD04F2;
+  const random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 2 ** 32;
+  for (let scene = 0; scene < 96; scene++) {
+    const design = new Set();
+    if (scene % 2 === 0) {
+      const density = random();
+      for (let i = 0; i < 576; i++) if (random() < density) design.add(i);
+    } else {
+      // Random annuli sometimes intersect, cross the frame or enclose smaller holes.
+      for (let k = 0; k < 5; k++) {
+        const cx = 24 * random(), cy = 24 * random(), radius = 1 + 10 * random(), width = 0.5 + 3 * random();
+        for (let i = 0; i < 576; i++) {
+          const distance = Math.hypot(i % 24 - cx, Math.floor(i / 24) - cy);
+          if (distance >= radius - width && distance < radius) design.add(i);
+        }
+      }
+    }
+    const { b } = verify(design, 24);
+    const topRows = [...design].filter(i => Math.floor(i / 24) % 2 === 0).length;
+    assert(b.size <= Math.min(topRows, design.size - topRows));
+  }
+});
+test("A bridge near the edge where density alone needs two touch-up squares", () => {
+  const example = design(".#../#.##/.#.#/.##.");
+  assert.equal(verify(...example).b.size, 1);
 });

@@ -129,22 +129,29 @@ function islands(holes, size) {
 // Moving a cut back to the main sheet can only make the correction sheet stronger.
 function split(design, size) {
   if (!islands(design, size)) return [new Set(design), new Set()];
-  const cells = Array.from(design).sort((a, b) => a - b);
+  // Test surrounded pixels first. Pixels touching more paper are often useful bridges.
+  function neighbors(p) {
+    const near = [p - size, p + size];
+    if (p % size > 0) near.push(p - 1);
+    if (p % size < size - 1) near.push(p + 1);
+    return near.filter(i => design.has(i)).length;
+  }
+  const scan = Array.from(design).sort((a, b) => a - b);
+  const dense = scan.slice().sort((a, b) => neighbors(b) - neighbors(a));
   let best;
-  for (const axis of [size, 1]) {
-    for (const parity of [0, 1]) {
-      const main = new Set(), patch = new Set();
-      for (const cell of cells) {
-        const stripe = axis === size ? Math.floor(cell / size) : cell % size;
-        if (stripe % 2 === parity) patch.add(cell);
-        else main.add(cell);
+  for (const order of [dense, scan]) {
+    for (const stripe of [p => Math.floor(p / size), p => p % size]) {
+      for (const parity of [0, 1]) {
+        const patch = new Set(order.filter(p => stripe(p) % 2 === parity));
+        const main = new Set(order.filter(p => !patch.has(p)));
+        for (const cell of patch) {
+          main.add(cell);
+          if (islands(main, size)) main.delete(cell);
+          else patch.delete(cell);
+        }
+        if (patch.size === 1) return [main, patch];
+        if (!best || patch.size < best[1].size) best = [main, patch];
       }
-      for (const cell of patch) {
-        main.add(cell);
-        if (islands(main, size)) main.delete(cell);
-        else patch.delete(cell);
-      }
-      if (!best || patch.size < best[1].size) best = [main, patch];
     }
   }
   return best;
